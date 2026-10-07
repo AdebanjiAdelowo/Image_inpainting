@@ -1,0 +1,9 @@
+# Scientific audit handoff
+
+The current README documents a corrected preconditioned Douglas-Rachford TV inpainting package while preserving historical notebooks. Known historical issues include a forward rather than symmetric red-black sweep, a lambda/mu neighbor-weight defect away from sigma*tau=1, and returning a raw rather than exactly feasible iterate. The canonical historical run used sigma*tau=1, so the lambda/mu expressions coincide there; provenance must remain separate from the verified implementation.
+
+## Local validation
+Run all tests. Recheck discrete gradient/divergence adjointness, proximal/projection operators, SPD/self-adjoint preconditioner assumptions, exact known-pixel feasibility, convergence against small problems with independent convex references if available, and parameter regimes sigma*tau != 1. Reproduce the quantitative known-ground-truth benchmark and canonical historical-vs-verified comparison. Do not use PSNR/SSIM on the canonical image if no clean ground truth exists.
+
+## Claude prompt
+Audit Image_inpainting as a convex numerical-optimization project. Read README, docs, tvinpaint package, historical notebooks and tests. Derive the exact discrete TV problem and PDR operators and verify adjoint/sign/boundary conventions. Run the full tests, including the regression away from sigma*tau=1 and exact hard-constraint tests. Reproduce canonical historical-vs-verified behavior and known-ground-truth benchmarks. Keep historical notebooks unchanged except provenance/status notes. Distinguish theorem assumptions from empirical convergence and do not invent a regularization parameter for the hard-constrained model. Show evidence before commits; do not merge or force-push.
