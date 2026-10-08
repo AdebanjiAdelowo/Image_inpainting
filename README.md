@@ -9,6 +9,19 @@ kept for provenance. Start with the package.
 
 ---
 
+## Scientific status at a glance
+
+> **Working status:** this summary reflects the evidence currently in the repository. Items marked pending will be updated after the planned reruns; historical numerical results remain documented below for provenance.
+
+| | |
+|---|---|
+| **Current status** | **VERIFIED PACKAGE; final audit consolidation pending** |
+| **Problem** | Hard-constrained, noise-free total-variation inpainting |
+| **Method** | Preconditioned Douglas-Rachford splitting with a feasible returned iterate |
+| **Verified so far** | Operator/projection tests, exact known-pixel feasibility and quantitative ground-truth benchmarks; historical notebook defects are separated from the verified package |
+| **Main qualification** | Model assumes exact known pixels and is not a noise-aware restoration method |
+| **Pending update** | Consolidate independent convex-reference and non-unit parameter checks into the final scientific audit |
+
 ## Problem
 
 Given a damaged image $f$ whose pixels in a loss region $\Omega''$ are missing, reconstruct $u$ by solving
