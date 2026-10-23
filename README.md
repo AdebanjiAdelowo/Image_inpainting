@@ -9,6 +9,28 @@ kept for provenance. Start with the package.
 
 ---
 
+
+## Project overview
+
+Image inpainting fills in missing parts of an image using information from the pixels that remain. This project studies a classical mathematical approach based on total variation (TV), which favours reconstructions that preserve sharp edges while avoiding unnecessary oscillation.
+
+The problem is formulated as a constrained convex optimization problem: known pixels must remain exactly unchanged, while the missing region is reconstructed by minimizing total variation. The numerical solver uses a preconditioned Douglas-Rachford splitting method.
+
+The repository separates the original historical notebooks from a later verified package. This distinction matters because several details of the early implementation were corrected during the audit. The current package is the version to read and reproduce; the older notebooks remain for provenance.
+
+## Scientific status at a glance
+
+> **Working status:** this summary reflects the evidence currently in the repository. Items marked pending will be updated after the planned reruns; historical numerical results remain documented below for provenance.
+
+| | |
+|---|---|
+| **Current status** | **VERIFIED PACKAGE; final audit consolidation pending** |
+| **Problem** | Hard-constrained, noise-free total-variation inpainting |
+| **Method** | Preconditioned Douglas-Rachford splitting with a feasible returned iterate |
+| **Verified so far** | Operator/projection tests, exact known-pixel feasibility and quantitative ground-truth benchmarks; historical notebook defects are separated from the verified package |
+| **Main qualification** | Model assumes exact known pixels and is not a noise-aware restoration method |
+| **Pending update** | Consolidate independent convex-reference and non-unit parameter checks into the final scientific audit |
+
 ## Problem
 
 Given a damaged image $f$ whose pixels in a loss region $\Omega''$ are missing, reconstruct $u$ by solving
