@@ -16,16 +16,19 @@ def gradient(img):
 
 
 def divergence(grad):
-    """Backward finite differences, the negative adjoint of `gradient`."""
+    """Backward finite differences, the negative adjoint of `gradient`.
+
+    Written with accumulations so that 1-pixel-wide grids work; for >= 2 rows/columns the result
+    is bit-identical to the notebook expression (dy[0] = gy[0], dy[i] = gy[i] - gy[i-1],
+    dy[-1] = -gy[-2]). The last row of gy and last column of gx are ignored, as K^T requires.
+    """
     gy, gx = grad[0], grad[1]
     dy = np.zeros_like(gy)
     dx = np.zeros_like(gx)
-    dy[0, :] = gy[0, :]
-    dy[1:-1, :] = gy[1:-1, :] - gy[:-2, :]
-    dy[-1, :] = -gy[-2, :]
-    dx[:, 0] = gx[:, 0]
-    dx[:, 1:-1] = gx[:, 1:-1] - gx[:, :-2]
-    dx[:, -1] = -gx[:, -2]
+    dy[:-1, :] += gy[:-1, :]
+    dy[1:, :] -= gy[:-1, :]
+    dx[:, :-1] += gx[:, :-1]
+    dx[:, 1:] -= gx[:, :-1]
     return dy + dx
 
 
