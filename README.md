@@ -29,7 +29,7 @@ The repository separates the original historical notebooks from a later verified
 | **Method** | Preconditioned Douglas-Rachford splitting with a feasible returned iterate |
 | **Verified so far** | Operator/projection tests, exact known-pixel feasibility and quantitative ground-truth benchmarks; historical notebook defects are separated from the verified package |
 | **Main qualification** | Model assumes exact known pixels and is not a noise-aware restoration method |
-| **Pending update** | Consolidate independent convex-reference and non-unit parameter checks into the final scientific audit |
+| **Independent checks** | Interior-point (CVXPY) reference optimum, line-by-line equivalence with the Bredies-Sun PDR iteration, preconditioner feasibility for 1 to 3 symmetric sweeps at non-unit step sizes, and full benchmark reproduction; see [`docs/SCIENTIFIC_AUDIT.md`](docs/SCIENTIFIC_AUDIT.md) |
 
 ## Problem
 
@@ -37,7 +37,8 @@ Given a damaged image $f$ whose pixels in a loss region $\Omega''$ are missing, 
 
 $$\min_{u} \|\nabla u\|_{2,1} \quad \text{subject to} \quad u = f \text{ on } \Omega' = \Omega \setminus \Omega'',$$
 
-with the forward-difference gradient (zero in the last row and column) and the isotropic discrete TV
+with the forward-difference gradient (the vertical difference is zero in the last row and the
+horizontal difference is zero in the last column, i.e. homogeneous Neumann boundary conditions) and the isotropic discrete TV
 $\|p\|_{2,1}=\sum_{ij}\sqrt{(p^y_{ij})^2+(p^x_{ij})^2}$.
 
 This is **hard-constrained, noise-free inpainting**. The known pixels are treated as exact, so the model
@@ -49,10 +50,10 @@ varies the geometry of the damage and the solver budget, not a regularisation pa
 ## Quick start (verified implementation)
 
 ```bash
-pip install numpy scipy scikit-image Pillow matplotlib pytest
-python -m tvinpaint                       # inpaints u0.png with lossregion.png -> reconstruction.png
-python -m tvinpaint --iters 1500          # more iterations for large holes (see Convergence)
-python -m pytest tests -q                 # 47 tests
+uv sync                                   # project environment from uv.lock (CPU only, ~220 MB)
+uv run python -m tvinpaint                # inpaints u0.png with lossregion.png -> reconstruction.png
+uv run python -m tvinpaint --iters 1500   # more iterations for large holes (see Convergence)
+uv run pytest -q                          # 88 tests, offline, about 10 s
 ```
 
 ```python
@@ -173,7 +174,12 @@ Details, all tables and machine-readable results are in [`benchmark/`](benchmark
 * **Metric.** PSNR on the hole pixels only (range 255), because the constrained known pixels inflate
   whole-image numbers.
 
-Mean hole PSNR (dB) over the four real-content images (phantom, camera, astronaut, grass) and seeds:
+Mean hole PSNR (dB) over the four real-content images (phantom, camera, astronaut, grass) and seeds.
+Seed-to-seed spread of these means is at most 0.9 dB (sd of the three per-seed means; largest for
+converged TV on 64 px blocks); per-image spreads, paired differences and bootstrap intervals are in
+[`benchmark/results/audit_spread.md`](benchmark/results/audit_spread.md). The canonical mask is a single
+fixed realisation and has no spread. All numbers in this section were reproduced to within 1e-8 dB by
+an independent rerun from the committed code.
 
 | mask | max distance to known pixel | harmonic | biharmonic | TV historical, 200 it | TV verified, 200 it | TV verified, 1500 it |
 |---|---:|---:|---:|---:|---:|---:|
@@ -222,10 +228,12 @@ Against doing nothing TV is a large gain (+22.7 dB over the damaged input and +1
 the historical solver, mean of all 95 cases), but that is a low bar.
 
 * **Hole geometry, not area, governs quality.** At a fixed 16.2 % damaged area, hole PSNR falls by 6 to
-  18 dB from pixel dropout to 64 px blocks on the four real-content images, for every method.
+  18 dB from pixel dropout to 64 px blocks on the four real-content images for harmonic, biharmonic
+  and converged TV (up to 27 dB for the unconverged 200-iteration TV runs).
 * **Convergence and budget.** The default 200 iterations are not converged for large holes. Compared
-  with 1500 iterations, the verified solver loses on average 0.6 dB (16 px blocks), 2.3 dB (canonical
-  mask) and 6.6 dB (64 px blocks); the historical solver loses 1.0, 2.2 and 7.2 dB. On the darker
+  with 1500 iterations, the verified solver loses on average 0.6 dB (32 px blocks, 16 px inradius),
+  2.3 dB (canonical mask) and 6.6 dB (64 px blocks), all five images; the historical solver loses
+  1.0, 2.2 and 7.2 dB. On the darker
   phantom with the canonical mask the historical loss is 7.4 dB. Below about 8 px inradius the loss is
   under 0.1 dB. Error is not monotone in the iteration count (in 75 of 95 cases the best checkpoint is
   earlier than 1500 iterations, by under 0.25 dB on average). Use `iters=1500` for holes above about
@@ -238,14 +246,16 @@ the historical solver, mean of all 95 cases), but that is a low bar.
   *Convergence by hole size (symmetric sweep, all images). The dashed line marks the default 200
   iterations; the largest holes are still several dB short of the 1,500-iteration result there.*
 * **Measured failure modes.**
-  *Texture*: converged TV keeps 3 to 17 % of the true Laplacian energy in the hole (grass 3 %) and fills a
+  *Texture*: with 32 px blocks, converged TV keeps 3 to 17 % of the true Laplacian energy in the hole (grass 3 %;
+  harmonic keeps 0 % by construction, since it is discretely harmonic in the hole) and fills a
   64 px hole on `grass` with a flat patch.
   *Staircasing on smooth content*: on the edge-free image (seed 0, 64 px blocks) per-block RMSE is
   0.4 to 7.8 grey levels for converged TV against 1.0 to 3.9 for harmonic and at most 0.31 for biharmonic;
   TV is better than harmonic in only 2 of the 8 blocks, and the error is a flat plateau.
   *Edges*: for holes of 32 px and larger, converged TV keeps no more of the edge-band gradient than
-  harmonic (0.184 versus 0.185 on the phantom); its advantage appears with thin damage on the phantom
-  (0.72 versus 0.55) and not on the natural images (camera 0.23 versus 0.24). This is a magnitude index and
+  harmonic (0.184 versus 0.185 on the phantom); its advantage appears on the phantom with scratches (0.85 versus 0.68) and with the
+  canonical mask (0.72 versus 0.55), and not on the natural images (camera: 0.41 versus 0.40 with
+  scratches, 0.23 versus 0.24 with the canonical mask). This is a magnitude index and
   does not check that an edge is in the right place.
   *Accuracy versus distance* (64 px blocks, mean over the five images): all methods degrade with distance
   from known data; converged TV is much worse than harmonic right next to the data (RMSE 27.8 versus 15.2
@@ -274,7 +284,7 @@ the historical solver, mean of all 95 cases), but that is a low bar.
 Image_inpainting/
 ├── tvinpaint/                       # verified implementation (solver, operators, baselines, metrics, data)
 │   └── __main__.py                  #   python -m tvinpaint
-├── tests/                           # 47 tests: operators, prox, solver, baselines, metrics, CLI
+├── tests/                           # 88 tests: operators, prox, solver, CVXPY reference, baselines, metrics, CLI
 ├── benchmark/                       # protocol, scripts, results/*.csv|json, figures/, README.md
 ├── Image_Inpainting.ipynb           # historical notebook (banner added, code unchanged)
 ├── Adebanji_Image_Inpainting.ipynb  # historical development notebook (banner added, code unchanged)

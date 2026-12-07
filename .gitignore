@@ -5,3 +5,4 @@ __pycache__/
 .DS_Store
 reconstruction.png
 benchmark/results_rerun*/
+*.egg-info/
