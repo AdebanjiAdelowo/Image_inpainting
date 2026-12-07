@@ -18,18 +18,17 @@ The problem is formulated as a constrained convex optimization problem: known pi
 
 The repository separates the original historical notebooks from a later verified package. This distinction matters because several details of the early implementation were corrected during the audit. The current package is the version to read and reproduce; the older notebooks remain for provenance.
 
-## Scientific status at a glance
-
-> **Working status:** this summary reflects the evidence currently in the repository. Items marked pending will be updated after the planned reruns; historical numerical results remain documented below for provenance.
+## Scope and verification at a glance
 
 | | |
 |---|---|
-| **Current status** | **VERIFIED PACKAGE; final audit consolidation pending** |
-| **Problem** | Hard-constrained, noise-free total-variation inpainting |
-| **Method** | Preconditioned Douglas-Rachford splitting with a feasible returned iterate |
-| **Verified so far** | Operator/projection tests, exact known-pixel feasibility and quantitative ground-truth benchmarks; historical notebook defects are separated from the verified package |
-| **Main qualification** | Model assumes exact known pixels and is not a noise-aware restoration method |
-| **Independent checks** | Interior-point (CVXPY) reference optimum, line-by-line equivalence with the Bredies-Sun PDR iteration, preconditioner feasibility for 1 to 3 symmetric sweeps at non-unit step sizes, and full benchmark reproduction; see [`docs/SCIENTIFIC_AUDIT.md`](docs/SCIENTIFIC_AUDIT.md) |
+| **Problem** | Hard-constrained, noise-free, greyscale total-variation inpainting |
+| **Method** | Preconditioned Douglas-Rachford splitting (Bredies and Sun, Table 2.1) with a symmetric red-black Gauss-Seidel preconditioner and an exactly feasible returned iterate |
+| **Convergence** | The preconditioner is feasible in the sense of Bredies and Sun (Def. 2.9, Prop. 2.12 and 2.14), so their Theorem 2.3 applies; the historical notebook sweep is not, and its convergence is empirical only |
+| **Verification** | 88 offline tests, run in CI: operators against explicit matrices, proximal operators and the optimum against an interior-point solver (CVXPY), line-by-line equivalence with the published iteration, exact known-pixel feasibility, shrinking gap and fixed-point residuals |
+| **Benchmark** | 95 cases with known ground truth, reproduced from the committed code to within 1e-8 dB; converged TV matches harmonic inpainting on average and is better on piecewise-constant images with thin damage |
+| **Qualifications** | Exact known pixels (no noise model), greyscale only, a fixed iteration budget (200 iterations are not converged for large holes), five test images |
+| **Details** | [`docs/SCIENTIFIC_AUDIT.md`](docs/SCIENTIFIC_AUDIT.md) |
 
 ## Problem
 
@@ -103,7 +102,8 @@ iterate.
 The notebooks ([`Image_Inpainting.ipynb`](Image_Inpainting.ipynb),
 [`Adebanji_Image_Inpainting.ipynb`](Adebanji_Image_Inpainting.ipynb)) are unchanged except for a status
 banner cell at the top. The technical documentation in `docs/` describes the historical implementation
-and already records these defects (Sections 7.6.3, 8.7 and 9.8); its text and PDF are not updated.
+and records these defects (Sections 7.6.3, 8.7 and 9.8); its opening section summarises how the
+verified package differs.
 
 ### The canonical case, historical versus verified (200 iterations)
 
@@ -276,7 +276,8 @@ the historical solver, mean of all 95 cases), but that is a low bar.
 * Runtimes in the benchmark CSV come from a busy machine; the clean serial timing is in
   `benchmark/results/canonical_reproduction.json`.
 * No noise-aware model, no colour (vectorial TV), no multigrid or adaptive step size.
-* The technical PDF in `docs/` was not regenerated and describes the historical implementation.
+* The technical documentation in `docs/` describes the historical implementation in detail; the
+  differences of the verified package are summarised in its opening section.
 
 ## Structure
 
@@ -288,7 +289,7 @@ Image_inpainting/
 ├── benchmark/                       # protocol, scripts, results/*.csv|json, figures/, README.md
 ├── Image_Inpainting.ipynb           # historical notebook (banner added, code unchanged)
 ├── Adebanji_Image_Inpainting.ipynb  # historical development notebook (banner added, code unchanged)
-├── docs/                            # technical documentation of the historical implementation
+├── docs/                            # technical documentation (method, historical implementation, audit)
 ├── u0.png                           # damaged input image
 └── lossregion.png                   # binary loss mask: black (0) = known, white (255) = unknown
 ```

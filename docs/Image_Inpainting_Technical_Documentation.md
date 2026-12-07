@@ -12,6 +12,33 @@ linkcolor: blue
 urlcolor: blue
 ---
 
+# Implementation versions covered by this document {.unnumbered}
+
+This document derives the method and describes the **historical notebook implementation**
+(`Image_Inpainting.ipynb`, `Adebanji_Image_Inpainting.ipynb`). The repository also contains the
+`tvinpaint` package, which is the implementation to use. It differs from the notebooks in three
+ways, each analysed in the sections cited:
+
+* **Symmetric inner sweep.** `tvinpaint` performs red, black, red half-sweeps. This is the
+  symmetric Gauss-Seidel preconditioner $M_{\mathrm{SGS}}$ of Bredies and Sun [12, Prop. 2.12,
+  Example 2.13], and by [12, Prop. 2.14] any number of such sweeps is a feasible preconditioner
+  (self-adjoint, positive definite, $M - T \succeq 0$, [12, Def. 2.9]). Convergence then follows
+  from [12, Thm. 2.3]. The notebooks perform a forward sweep, which is not self-adjoint
+  (Section 7.6.3), so the theorem does not cover them.
+* **Neighbour weight $\mu$.** The Gauss-Seidel update uses the weight $\mu = (\sigma\tau)^2$ derived
+  from $(\lambda I - \mu\Delta)u = b$. The notebooks use $\lambda$, which agrees only when
+  $\sigma\tau = 1$, the setting of every notebook result (Section 8.7).
+* **Feasible returned iterate.** `tvinpaint` returns $u_{\mathrm{test}} = P_C(2u - \bar u)$, which
+  equals $f$ on the known pixels exactly and converges to the same limit as $u$
+  [12, Remark 2.4]. The notebooks return the raw iterate $u$ (Section 9.8).
+
+These statements were checked against the primary reference [12] (SFB Report 2014-002) and
+verified numerically. The `tvinpaint` iteration matches a line-by-line transcription of
+[12, Table 2.1] with step $\sigma_{\mathrm{PDR}} = \sigma\tau$ and dual radius $\alpha/\tau$. Its optimum
+matches an independent interior-point solver. Details, tests and reproduced benchmark numbers are in
+`docs/SCIENTIFIC_AUDIT.md`. Section and equation numbers below refer to the historical
+implementation unless stated otherwise.
+
 # Introduction and Motivation
 
 ## What image inpainting is

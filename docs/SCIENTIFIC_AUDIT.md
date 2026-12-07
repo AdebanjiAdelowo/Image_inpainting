@@ -12,7 +12,8 @@ Commits on this branch:
 | commit | content |
 |---|---|
 | `8fb1009` | uv environment and lockfile, 41 new independent tests, `divergence` edge-case fix, untrack `__pycache__` |
-| next commit (see `git log`) | audit report, `benchmark/audit_claims.py` with spread and paired statistics, README corrections |
+| `c3095ad` | audit report, `benchmark/audit_claims.py` with spread and paired statistics, README corrections |
+| follow-up commit (see `git log`) | paper check, CI, documentation addendum and regenerated PDF, README scope table, label decision, full-size preconditioner check |
 
 ## 1. Formulation: what the code solves
 
@@ -113,8 +114,25 @@ Sections 6.5 and 6.6):
    minimiser is not unique, the limit can depend on the warm start. The benchmark measures this as at
    most 0.16 dB (README; `run_init_check.py`, Section 4).
 
-The theorem's statement was taken from the repository's own documentation. The original paper was
-not re-read for this audit (Section 7).
+**Checked against the primary source.** I read the SFB Report 2014-002 version of the paper (the URL
+cited in the README). The following match what the documentation and this report use:
+- Table 2.1 (the PDR iteration, with σ in $b^k$, in $y^{k+1}$ and in $T=I+\sigma^2K^*K$).
+- Theorem 2.3 (weak convergence, assuming a saddle point exists and condition (2.8)
+  $N_1-I\succeq0$, $N_2-I\succeq0$ holds; for $N_2=I$ this is the PDR method).
+- Remark 2.4 ($x_{\mathrm{test}}^{k+1}=(I+\sigma\partial F)^{-1}[2x^{k+1}-\bar x^k]$ converges to the same
+  limit, which justifies returning the feasible iterate).
+- Definition 2.9 (feasible: $M$ positive definite and $M-T\succeq0$, with $M$ and $T$ self-adjoint).
+- Proposition 2.12 with Example 2.13 (symmetric Gauss-Seidel is feasible because every diagonal
+  entry of $T$ is at least 1, for any grid size).
+- Proposition 2.14 ($n$-fold application stays feasible).
+- Section 4.1 (forward differences with homogeneous Neumann boundary and backward-difference
+  divergence, the same as the code).
+- Eq. (4.3) (dual resolvent $P_\alpha(v)=v/\max(1,|v|/\alpha)$, with no σ, so the code's radius
+  $\alpha/\tau$ is an effective TV weight).
+
+The code's red, black, red sweep is a forward Gauss-Seidel sweep in red-black ordering followed by a
+backward one. The repeated black half-sweep is idempotent because black pixels depend only on red
+ones. So Proposition 2.12 applies to it on every grid, not only on the 6 x 5 grid computed above.
 
 ## 3. Verification: tests added
 
@@ -252,7 +270,9 @@ Treat runtime claims as indicative only.
 * No dataset was downloaded; all benchmark images ship with scikit-image.
 * Before the long runs: 18 GB free disk (96 % used), 45 % memory free, load average 22 to 50 from
   other sessions. The benchmark was run at `nice 10` with 3 workers, single-threaded BLAS.
-* There is no CI. The test suite is fast and offline, so it is ready for CI, but none was added.
+* CI: `.github/workflows/tests.yml` runs `uv sync --locked` and `uv run pytest -q` on Ubuntu with
+  Python 3.12 for every push and pull request. It has not yet run on GitHub; it will on the first push
+  that contains it.
 
 ## 6. Defects found and fixed
 
@@ -266,13 +286,13 @@ No defect was found in the solver, the proximal operators, the baselines or the 
 
 ## 7. Remaining limitations (not verified, or out of scope)
 
-* The Bredies and Sun paper itself was not re-read. Theorem 2.3, Definition 2.9 and Propositions
-  2.12 and 2.14 are taken from the repository's documentation. The preconditioner conditions they
-  state were verified numerically on small grids only; the general proof is the paper's.
-* Preconditioner feasibility was checked on a 6 x 5 grid. The same property on 436 x 455 follows from
-  the SGS construction but was not computed (the dense matrix is too large).
+* The paper was checked in its SFB report version, not the SIAM J. Numer. Anal. version.
+* Preconditioner feasibility was computed exactly on a 6 x 5 grid. On 436 x 455 it follows from
+  Propositions 2.12 and 2.14; the matrix-free numerical check is reported in Section 7a.
 * The historical solver (forward sweep) has no convergence guarantee; its convergence is empirical.
-* The technical documentation (Markdown and PDF) still describes the historical implementation.
+* The technical documentation still describes the historical implementation in its body. A new
+  opening section (Markdown and the regenerated PDF) summarises the three differences of the
+  verified package, with citations to the paper.
 * The model is noise-free and hard-constrained, with greyscale images only. There is no
   noise-aware (penalised) variant, no colour TV, and no stopping criterion: the iteration count is
   fixed, and 200 iterations are not converged for holes above about 15 px inradius.
@@ -280,12 +300,30 @@ No defect was found in the solver, the proximal operators, the baselines or the 
   magnitude-based. Hole SSIM is inflated by window overlap with known pixels.
 * Runtime numbers in the README come from a loaded machine and were not re-measured under controlled
   load; the canonical rerun timing (Section 4b) is also from a loaded machine.
-* No CI was added.
 
-## 8. Recommended label
+## 7a. Full-size preconditioner check
 
-**Recommendation: STRONG TO DISCUSS WITH QUALIFICATIONS.** This is a recommendation; the decision
-is yours.
+Command: `uv run python benchmark/check_preconditioner_fullsize.py` (8 s). Output:
+`benchmark/results/preconditioner_fullsize.json`. An earlier attempt computed the extreme eigenvalues
+of $M^{-1}T$ on the full grid with ARPACK. It produced no result in 12 minutes, so I stopped it and
+replaced it with the checks below.
+
+* **Exact, dense:** grids 12 x 11, 20 x 18 and 40 x 35 (up to 1400 unknowns), at
+  $\sigma\tau\in\{0.5,1,4\}$, 3 symmetric sweeps. Asymmetry of $M$ is at most 2.7e-16. The minimum
+  eigenvalue of $M$ is at least 1.009. The minimum eigenvalue of $M-T$ is at least $-9.2\times10^{-16}\|T\|$,
+  i.e. zero to round-off: $M-T$ is positive semidefinite and singular, as expected from
+  $M-T=E^*D^{-1}E$ in the proof of Proposition 2.12.
+* **Matrix-free, full 436 x 455 grid:** the relative asymmetry of $M^{-1}$ over 20 random bilinear
+  forms is at most 1.2e-13 for each step size. For each step size, 40 probes (random and
+  doubly-integrated smooth vectors) give $\langle z,(M-T)z\rangle/\langle z,Mz\rangle\ge 1.0\times10^{-3}$, all
+  non-negative. A probe test is evidence, not proof; the proof for every grid size is
+  Propositions 2.12 and 2.14.
+
+## 8. Label
+
+**Label: STRONG TO DISCUSS WITH QUALIFICATIONS.** I recommended this label and the author adopted it
+on 7 December 2026. The label belongs to the author's application index, which lives outside this
+repository; this report records the decision and the evidence for it.
 
 Evidence for "strong":
 
