@@ -14,15 +14,15 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from scipy import ndimage  # noqa: E402
 
-from tvinpaint import data  # noqa: E402
+from tvinpaint import data, metrics  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RES = os.path.join(HERE, "results")
 FIG = os.path.join(HERE, "figures")
 INK, MUTED, GRID = "#0b0b0b", "#52514e", "#e6e5e1"
 COL = {"harmonic": "#2a78d6", "biharmonic": "#1baf7a", "tv_shipped": "#eb6834", "tv_converged": "#4a3aa7"}
-LAB = {"harmonic": "Harmonic", "biharmonic": "Biharmonic", "tv_shipped": "TV, shipped (200 it)",
-       "tv_converged": "TV, converged (1500 it)"}
+LAB = {"harmonic": "Harmonic", "biharmonic": "Biharmonic", "tv_shipped": "Historical TV (200 it)",
+       "tv_converged": "Verified TV (1500 it)"}
 MARK = {"harmonic": "s", "biharmonic": "^", "tv_shipped": "o", "tv_converged": "D"}
 IMAGES = ["phantom", "camera", "astronaut", "grass", "smooth"]
 plt.rcParams.update({"font.size": 9, "axes.edgecolor": MUTED, "axes.labelcolor": INK, "text.color": INK,
@@ -72,11 +72,9 @@ def fig_comparison(recon_dir, mask="blocks64"):
             if j == 0:
                 a.set_ylabel(im, fontsize=10)
             if c not in ("truth",):
-                m = hole.copy()
-                e = float(np.sqrt(((arr.astype(float) - truth[im]) ** 2)[m].mean()))
-                psnr = 20 * np.log10(255 / e)
-                a.set_xlabel(f"hole PSNR {psnr:.1f} dB", fontsize=8, color=MUTED)
-    fig.suptitle(f"Mask '{mask}' (seed 0), crop around one 64x64 hole. All methods see the identical damaged input.",
+                psnr = metrics.psnr(arr.astype(np.float64), truth[im], hole)
+                a.set_xlabel(f"{psnr:.1f} dB", fontsize=8, color=MUTED)
+    fig.suptitle(f"{mask}, seed 0. PSNR below each crop uses all masked pixels in the image.",
                  fontsize=10, y=0.995)
     fig.tight_layout()
     fig.savefig(os.path.join(FIG, "fig_comparison_blocks64.png"), dpi=130)
@@ -96,12 +94,15 @@ def fig_psnr_vs_inradius():
             a.errorbar(xs, ys, yerr=es, color=COL[m], marker=MARK[m], ms=4.5, lw=1.4, capsize=2, label=LAB[m])
             v = [r["psnr_hole"] for r in R if r["image"] == im and r["mask"] == "canonical" and r["method"] == m]
             a.plot([md["canonical"]], v, marker=MARK[m], ms=7, mfc="none", mec=COL[m], mew=1.5, ls="none")
-        a.set_xscale("log"); a.set_title(im, fontsize=10)
+        a.set_xscale("log")
+        a.set_xticks([2, 4, 8, 16, 32], labels=["2", "4", "8", "16", "32"])
+        a.tick_params(axis="x", which="minor", labelbottom=False)
+        a.set_title(im, fontsize=10)
         a.set_xlabel("max distance to known pixel (px)")
     axs[0].set_ylabel("PSNR on hole pixels (dB)")
     h, l = axs[0].get_legend_handles_labels()
     fig.legend(h, l, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, -0.04))
-    fig.suptitle("Hole PSNR at fixed damaged area (16.2 %): filled = synthetic masks (mean +/- sd, 3 seeds), "
+    fig.suptitle("Hole PSNR at similar damaged area (about 16.2%): filled = synthetic masks (mean +/- sd, 3 seeds), "
                  "hollow = repository's canonical mask", fontsize=9.5, y=1.02)
     fig.tight_layout()
     fig.savefig(os.path.join(FIG, "fig_psnr_vs_hole_size.png"), dpi=140, bbox_inches="tight")
@@ -122,7 +123,7 @@ def fig_sensitivity():
             y = [s["rmse_hole_utest"] for s in sub]
             a.plot(x, y, color=cc[c], marker=mk[c], ms=4.5, lw=1.4, label=c)
     for a, t, xl in [(axs[0], "sigma (tau = 1/sigma), 200 iterations", "sigma"),
-                     (axs[1], "iteration budget (shipped sigma, 3 sweeps)", "iterations"),
+                     (axs[1], "iteration budget (sigma = 14, 3 sweeps)", "iterations"),
                      (axs[2], "inner Gauss-Seidel sweeps, 200 iterations", "sweeps")]:
         a.set_title(t, fontsize=9.5); a.set_xlabel(xl); a.set_yscale("log")
     axs[1].set_xscale("log")
@@ -132,8 +133,8 @@ def fig_sensitivity():
     axs[2].axvline(3, color=MUTED, lw=0.8, ls="--")
     axs[0].set_ylabel("RMSE on hole pixels (grey levels)")
     axs[0].legend(frameon=False, fontsize=8)
-    fig.suptitle("Held-out development images only. Dashed line = shipped setting. "
-                 "The model's minimiser does not depend on sigma; these curves show iteration behaviour.",
+    fig.suptitle("Historical solver on held-out development images. Dashed lines mark the baseline settings. "
+                 "Sigma changes the iteration behaviour while the objective stays fixed.",
                  fontsize=9.5, y=1.03)
     fig.tight_layout()
     fig.savefig(os.path.join(FIG, "fig_sensitivity_dev.png"), dpi=140, bbox_inches="tight")
@@ -163,8 +164,8 @@ def fig_convergence():
     axs[1].set_ylabel("hole PSNR minus PSNR at k=1500 (dB)")
     axs[1].axhline(0, color=MUTED, lw=0.8)
     axs[0].legend(frameon=False, fontsize=7.5, title="mask (max distance)", title_fontsize=8)
-    fig.suptitle("Convergence of the shipped-style iteration by hole size (symmetric variant, all images). "
-                 "Dashed = shipped 200 iterations.", fontsize=9.5, y=1.03)
+    fig.suptitle("Verified symmetric solver by mask (all five images). "
+                 "Dashed line marks the default 200 iterations.", fontsize=9.5, y=1.03)
     fig.tight_layout()
     fig.savefig(os.path.join(FIG, "fig_convergence.png"), dpi=140, bbox_inches="tight")
     plt.close(fig)
@@ -203,7 +204,7 @@ def fig_failure_modes(recon_dir):
             a = fig.add_subplot(sub[r, k])
             im = a.imshow(err[m][sl], cmap=div, vmin=-lim, vmax=lim, interpolation="nearest")
             a.set_xticks([]); a.set_yticks([]); a.grid(False)
-            a.set_xlabel(f"{'Harmonic' if m == 'harmonic' else 'TV converged'}: RMSE {rm(m, b):.2f}", fontsize=8,
+            a.set_xlabel(f"{LAB[m]}: RMSE {rm(m, b):.2f}", fontsize=8,
                          color=MUTED)
             if k == 0:
                 a.set_title(tag, fontsize=7.5, loc="left")
@@ -211,8 +212,8 @@ def fig_failure_modes(recon_dir):
         fig.colorbar(im, cax=cax)
         cax.tick_params(labelsize=7)
     axs[0, 0] = None
-    fig.text(0.05, 0.955, f"(a) Signed error (grey levels) in 64x64 holes, smooth image; TV converged beats harmonic in "
-             f"{wins} of {nb} blocks", fontsize=9, ha="left")
+    fig.text(0.05, 0.955, "(a) Signed error in 64 × 64 holes on the smooth image. "
+             f"Verified TV (1500 it) has lower RMSE in {wins} of {nb} blocks.", fontsize=9, ha="left")
     # (b),(c) edge and texture retention, blocks32
     for a, q, t in [(axs[0, 1], "edge_retention", "(b) Edge-band gradient retention in the hole, blocks32"),
                     (axs[1, 0], "hf_retention", "(c) Laplacian (texture) energy retention in the hole, blocks32")]:

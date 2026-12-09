@@ -40,7 +40,7 @@ own loss mask, and synthetic masks of the same area, onto standard images with k
   | `tv_shipped` | historical notebook algorithm, `pdr_inpaint(..., legacy=True).u_dr`, 200 iterations |
   | `tv_shipped_feasible` | the same run's feasible iterate, `pdr_inpaint(..., legacy=True).u` |
   | `tv_corrected` | verified default solver, `pdr_inpaint(...).u`, 200 iterations |
-  | `tv_converged` | verified default solver, 1500 iterations (separates solver error from model error) |
+  | `tv_converged` | verified solver at 1500 iterations, used as the longer-run reference |
 * Metrics: PSNR (data range 255, float, no quantisation) and SSIM on the reconstruction clipped to
   [0, 255]. The headline metric is **PSNR on the hole pixels only**, because the known pixels are
   constrained and inflate whole-image numbers.
@@ -73,29 +73,29 @@ versions, configuration, repository HEAD and machine load.
 2. **TV is a large improvement over doing nothing**, and beats mean fill by a mean of 13.6 dB hole
    PSNR, but that is a low bar.
 3. **TV does not beat the quadratic baselines in general.** On the four images with real content,
-   converged TV differs from harmonic inpainting by 0.00 dB on average (median -0.26 dB; TV wins
+   verified TV at 1,500 iterations differs from harmonic inpainting by 0.00 dB on average (median -0.26 dB; TV wins
    28 of 76 cases) and from biharmonic by -0.14 dB (31 of 76). On the edge-free `smooth` image TV
    is 4.9 dB worse than harmonic and far worse than biharmonic (it never wins).
-4. **Where TV does win**: piecewise-constant content with thin damage. On the phantom, converged
-   TV beats harmonic by 2.9 dB (pixel dropout), 4.0 dB (scratches) and 2.1 dB (canonical mask), and
+4. **Where TV does win**: piecewise-constant content with thin damage. On the phantom, the 1,500-iteration
+   verified run beats harmonic by 2.9 dB (pixel dropout), 4.0 dB (scratches) and 2.1 dB (canonical mask), and
    biharmonic by 1.0, 2.0 and 0.9 dB. The same phantom with 16-32 px blocks is 1.1-1.3 dB worse
    than harmonic.
-5. **Hole geometry, not area, governs quality.** At a fixed 16.2 % damaged area, hole PSNR falls
-   by 6 to 18 dB from pixel dropout to 64 px blocks on the four real-content images, for every
-   method (grass 6 dB for harmonic and TV, phantom 18 dB for TV).
+5. **Hole geometry affects quality.** At roughly 16.2% damaged area, hole PSNR falls
+   by 6 to 18 dB from pixel dropout to 64 px blocks on the four real-content images for harmonic,
+   biharmonic and verified TV at 1500 iterations. The 200-iteration TV runs lose up to 27 dB.
 6. **200 iterations are not converged for large holes.** Compared with 1500 iterations the verified
    solver loses on average 0.6 dB (16 px inradius), 2.3 dB (canonical mask, 18 px) and 6.6 dB (32 px);
    the historical solver loses 1.0, 2.2 and 7.2 dB. On the darker phantom with the canonical mask the
    historical loss is 7.4 dB. Reconstruction error is not
    monotone in the iteration count: in 75 of 95 cases the best checkpoint is earlier than 1500
    iterations, although the mean gain from stopping there is under 0.25 dB (larger on some
-   development images, e.g. RMSE 40.4 at k=300 vs 47.1 converged on `coins`).
-7. **Measured failure modes.** Texture: converged TV keeps 3-17 % of the true Laplacian energy in
+   development images, e.g. RMSE 40.4 at k=300 vs 47.1 at 2,000 iterations on `coins`).
+7. **Measured failure modes.** Texture: verified TV at 1,500 iterations keeps 3-17 % of the true Laplacian energy in
    the hole (grass 3 %) and fills 64 px holes on `grass` with a flat patch. Staircasing on the
-   edge-free image (seed 0, 64 px blocks): per-block RMSE of converged TV ranges from 0.4 to 7.8 grey
+   edge-free image (seed 0, 64 px blocks): per-block RMSE of verified TV at 1,500 iterations ranges from 0.4 to 7.8 grey
    levels, against 1.0 to 3.9 for harmonic and at most 0.31 for biharmonic; TV beats harmonic in only
    2 of the 8 blocks, and the error is a flat plateau rather than noise. Edge retention (a
-   magnitude index, not a position check): for holes of 32 px and larger converged TV keeps no more
+   magnitude index, not a position check): for holes of 32 px and larger verified TV at 1,500 iterations keeps no more
    of the edge-band gradient than harmonic (0.184 vs 0.185 on the phantom, blocks32); its advantage
    appears only with thin damage on the phantom (0.72 vs 0.55 with the canonical mask), and not on
    the natural images (camera 0.23 vs 0.24).
@@ -118,7 +118,7 @@ versions, configuration, repository HEAD and machine load.
   regime statements above, not universal rankings.
 * "Converged" means 1500 iterations; against 1000 iterations the hole PSNR moves by at most
   0.20 dB (mean 0.017 dB). The TV minimiser is not unique; a harmonic instead of white warm start
-  changes the converged hole PSNR by at most 0.16 dB on the 10 cases checked
+  changes the 1,500-iteration hole PSNR by at most 0.16 dB on the 10 cases checked
   (`results/init_check_converged.csv`).
 * SSIM whole-image values are dominated by the known pixels; use the hole-restricted numbers.
 * Edge, texture and staircasing indices are magnitude-based summaries; they do not check that an
