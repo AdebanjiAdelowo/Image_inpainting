@@ -1,0 +1,96 @@
+"""Numerical cells from the original development notebook (revision 1e69849)."""
+
+def gradient(img):
+    """Forward finite differences along each axis; zero outside domain boundary."""
+    gy = np.zeros_like(img)
+    gx = np.zeros_like(img)
+    gy[:-1, :] = np.diff(img, axis=0)
+    gx[:, :-1] = np.diff(img, axis=1)
+    return np.stack([gy, gx])
+
+def divergence(grad):
+    """Backward finite differences — negative adjoint of the gradient."""
+    gy, gx = grad[0], grad[1]
+    dy = np.zeros_like(gy)
+    dx = np.zeros_like(gx)
+    dy[0, :]    =  gy[0, :]
+    dy[1:-1, :] =  gy[1:-1, :] - gy[:-2, :]
+    dy[-1, :]   = -gy[-2, :]
+    dx[:, 0]    =  gx[:, 0]
+    dx[:, 1:-1] =  gx[:, 1:-1] - gx[:, :-2]
+    dx[:, -1]   = -gx[:, -2]
+    return dy + dx
+
+# Checkerboard masks — red: (i+j) even, black: (i+j) odd
+mask_red = np.zeros((xdim, ydim), dtype=bool)
+mask_red[0::2, 0::2] = True
+mask_red[1::2, 1::2] = True
+mask_black = ~mask_red
+
+# Number of 4-connected neighbours per pixel (4 interior, 3 edge, 2 corner)
+n_nbr = np.full((xdim, ydim), 4.0)
+n_nbr[0, :]  -= 1;  n_nbr[-1, :] -= 1
+n_nbr[:, 0]  -= 1;  n_nbr[:, -1] -= 1
+
+def neighbor_sum(u):
+    """Sum of 4-connected neighbours; zero contribution outside the domain."""
+    ns = np.zeros_like(u)
+    ns[:-1, :] += u[1:,  :]   # pixel below
+    ns[1:,  :] += u[:-1, :]   # pixel above
+    ns[:, :-1] += u[:,  1:]   # pixel right
+    ns[:, 1:]  += u[:, :-1]   # pixel left
+    return ns
+
+alpha = 1.0
+
+def proximalF(p, tau=1.0):
+    """Soft-thresholding (dual of L1 TV; included for reference)."""
+    return np.sign(p) * np.maximum(np.abs(p) - alpha * tau, 0)
+
+def proximalFstar(p, tau=1.0):
+    """Project p onto the dual TV ball — clips to ball of radius alpha/tau."""
+    norm = np.maximum(np.sqrt(np.sum(p**2, axis=0)) / (alpha / tau), 1)
+    return p / norm
+
+def proximalG(u, sigma):
+    """Data-fidelity projection: fix u = f on known pixels, leave unknowns free."""
+    result = u.copy()
+    result[newlossdata != 255] = newimagedata[newlossdata != 255]
+    return result
+
+def sym_red_black_gauss_seidel(u, lamda, mu, b, n_sweeps):
+    """
+    Symmetric Red-Black Gauss-Seidel for (lamda*I - mu*Laplacian) u = b.
+
+    Each sweep updates all red pixels (i+j even) first, then all black pixels
+    (i+j odd) using the freshly updated red values — fully vectorised via
+    NumPy boolean masking, no Python loops over pixels.
+    """
+    u = u.copy()
+    denom = lamda + n_nbr * mu
+    for _ in range(n_sweeps):
+        ns = neighbor_sum(u)
+        u_new = (b + lamda * ns) / denom
+        u[mask_red] = u_new[mask_red]          # red sweep
+
+        ns = neighbor_sum(u)                   # recompute with updated reds
+        u_new = (b + lamda * ns) / denom
+        u[mask_black] = u_new[mask_black]      # black sweep
+    return u
+
+def tv_inpainting(num_of_iter, n_for_gauss, sigma, tau, u_0, p_0, u_bar_0, p_bar_0):
+    """Preconditioned Douglas-Rachford iteration — memory-efficient (scalar variables)."""
+    lamda = 1
+    mu    = (sigma * tau) ** 2
+    u, p, u_bar, p_bar = u_0.copy(), p_0.copy(), u_bar_0.copy(), p_bar_0.copy()
+
+    for _ in range(num_of_iter):
+        b       = u_bar + sigma * tau * divergence(p_bar)
+        u       = sym_red_black_gauss_seidel(u, lamda, mu, b, n_for_gauss)
+        p       = p_bar + sigma * tau * gradient(u)
+        u_test  = proximalG(2*u - u_bar, sigma)
+        u_bar   = u_bar + u_test - u
+        p_test  = proximalFstar(2*p - p_bar, tau)
+        p_bar   = p_bar + p_test - p
+
+    return u, p, u_bar, p_bar

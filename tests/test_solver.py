@@ -1,6 +1,5 @@
 """End-to-end solver behaviour: notebook equivalence, analytic optimum, independent cross-check."""
-import json
-import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,27 +8,12 @@ from tvinpaint import operators
 from tvinpaint.operators import divergence, gradient, tv_energy
 from tvinpaint.solver import pdr_inpaint
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
 def _notebook_namespace(f, known):
-    """Execute the notebook's own function cells verbatim on a small problem."""
-    nb = json.load(open(os.path.join(REPO, "Adebanji_Image_Inpainting.ipynb")))
+    """Execute the original notebook's numerical cells on a small problem."""
+    reference = Path(__file__).with_name("legacy_notebook_reference.txt")
     ns = {"np": np, "xdim": f.shape[0], "ydim": f.shape[1], "newimagedata": f.copy(),
           "newlossdata": np.where(known, 0.0, 255.0)}
-    wanted = ["def gradient", "def divergence", "mask_red = np.zeros", "def neighbor_sum",
-              "alpha = 1.0", "def sym_red_black_gauss_seidel", "def tv_inpainting"]
-    seen = set()
-    for c in nb["cells"]:
-        src = "".join(c["source"])
-        if c["cell_type"] != "code":
-            continue
-        for w in wanted:
-            if w in src and w not in seen:
-                exec(src, ns)
-                seen.add(w)
-                break
-    assert seen == set(wanted)
+    exec(compile(reference.read_text(), str(reference), "exec"), ns)
     return ns
 
 
@@ -43,7 +27,7 @@ def _problem(seed=0, shape=(28, 33)):
     return f, known
 
 
-def test_legacy_mode_is_bitwise_identical_to_the_notebook():
+def test_legacy_mode_is_bitwise_identical_to_the_original_notebook():
     f, known = _problem()
     ns = _notebook_namespace(f, known)
     p0 = np.zeros((2,) + f.shape)

@@ -3,9 +3,8 @@
 Total variation (TV) inpainting of missing image regions, solved with the Preconditioned
 Douglas-Rachford splitting of Bredies and Sun. Pure NumPy: no deep learning, no external ML libraries.
 
-The repository contains a **verified implementation** (the `tvinpaint` package, with tests and a
-quantitative benchmark against known ground truth) and the **historical notebooks** it grew out of,
-kept for provenance. Start with the package.
+The `tvinpaint` package contains the verified implementation and both notebooks call it.
+The repository also includes tests and a quantitative benchmark against known ground truth.
 
 ---
 
@@ -16,7 +15,6 @@ Image inpainting fills in missing parts of an image using information from the p
 
 The problem is formulated as a constrained convex optimization problem: known pixels must remain exactly unchanged, while the missing region is reconstructed by minimizing total variation. The numerical solver uses a preconditioned Douglas-Rachford splitting method.
 
-The repository separates the original historical notebooks from a later verified package. This distinction matters because several details of the early implementation were corrected during the audit. The current package is the version to read and reproduce; the older notebooks remain for provenance.
 
 ## Scope and verification at a glance
 
@@ -24,7 +22,7 @@ The repository separates the original historical notebooks from a later verified
 |---|---|
 | **Problem** | Hard-constrained, noise-free, greyscale total-variation inpainting |
 | **Method** | Preconditioned Douglas-Rachford splitting (Bredies and Sun, Table 2.1) with a symmetric red-black Gauss-Seidel preconditioner and an exactly feasible returned iterate |
-| **Convergence** | The preconditioner is feasible in the sense of Bredies and Sun (Def. 2.9, Prop. 2.12 and 2.14), so their Theorem 2.3 applies; the historical notebook sweep is not, and its convergence is empirical only |
+| **Convergence** | The preconditioner is feasible in the sense of Bredies and Sun (Def. 2.9, Prop. 2.12 and 2.14), so their Theorem 2.3 applies; the original forward sweep is available for historical comparisons |
 | **Verification** | 88 offline tests, run in CI: operators against explicit matrices, proximal operators and the optimum against an interior-point solver (CVXPY), line-by-line equivalence with the published iteration, exact known-pixel feasibility, shrinking gap and fixed-point residuals |
 | **Benchmark** | 95 cases with known ground truth, reproduced from the committed code to within 1e-8 dB; converged TV matches harmonic inpainting on average and is better on piecewise-constant images with thin damage |
 | **Qualifications** | Exact known pixels (no noise model), greyscale only, a fixed iteration budget (200 iterations are not converged for large holes), five test images |
@@ -66,44 +64,23 @@ u = res.u                                 # the solution; u == f on the known pi
 known pixels bit for bit, and converges to the same limit as the raw iterate (Bredies and Sun,
 Remark 2.4). The raw iterate is available as `res.u_dr`.
 
-## Implementation status: verified package versus historical notebooks
+## Notebooks and historical comparison
 
-| | Historical notebooks (`legacy=True`) | Verified `tvinpaint` (default) |
+Run `uv sync` and select the project’s `.venv` as the kernel in your notebook editor.
+[`Image_Inpainting.ipynb`](Image_Inpainting.ipynb) reconstructs the example image.
+[`Adebanji_Image_Inpainting.ipynb`](Adebanji_Image_Inpainting.ipynb) also compares the
+verified reconstruction with the historical raw iterate.
+
+| | Original notebooks (`legacy=True`) | Verified solver and current notebooks |
 |---|---|---|
-| Inner solver | Forward red-black Gauss-Seidel sweep (red, then black) | Symmetric sweep (red, black, red) |
+| Inner solver | Forward red-black Gauss-Seidel | Symmetric red-black-red Gauss-Seidel |
 | Gauss-Seidel neighbour weight | `lamda` | `mu` |
-| Returned iterate | Raw DR iterate `u`, satisfies $u=f$ only in the limit | Feasible iterate, satisfies $u=f$ exactly |
+| Reconstruction | Raw iterate | Projected iterate, which preserves all known pixels |
 
-* **Forward versus symmetric.** The notebook function is named `sym_red_black_gauss_seidel` but performs
-  a forward sweep, which gives a preconditioner that is not self-adjoint, so the convergence theorem does
-  not apply to it verbatim. A symmetric sweep is red, black, red. The verified solver uses that; the
-  historical behaviour is kept and correctly labelled as forward. (Verified numerically, see
-  `tests/test_operators_and_prox.py` and docs Section 7.6.3.)
-* **The `lamda`/`mu` defect.** The system is $(\lambda I-\mu\Delta)u=b$, so the Gauss-Seidel update
-  is $u\leftarrow (b+\mu\sum u_{\text{nbr}})/(\lambda+k\mu)$. The notebooks weight the neighbour sum by
-  `lamda`. The two coincide when $\sigma\tau=1$ ($\lambda=\mu=1$), which is the configuration of every
-  result reported for the notebooks ($\sigma=14$, $\tau=1/14$), so **the historical canonical result was not affected**.
-  For any other step size the historical expression solves a different system and the iteration
-  diverges or overflows. The analytic regression test (`test_regression_mu_weighted_update_is_needed_away_from_sigma_tau_one`)
-  reaches the exact optimum for $\sigma\tau\in\{0.5,2,4\}$ with the corrected update and fails with the old one.
-* **Exact hard constraint.** The returned solution satisfies $u=f$ on the known pixels with zero
-  deviation (tested for 1, 40 and 400 iterations, both modes). The raw iterate deviates by 1.45 grey
-  levels on the canonical case after 200 iterations.
-* **Reproducing the original result.** `pdr_inpaint(f, known, legacy=True).u_dr` (or
-  `python -m tvinpaint --legacy`) is bit-identical to the notebooks; a test executes the notebook's own
-  function cells and compares.
-
-The historical canonical result is therefore **not invalidated** by these defects: at $\sigma\tau=1$ the
-two neighbour-weight expressions coincide, and the constraint and sweep differences are quantified in the
-canonical-case table below. The verified solver is nevertheless the current implementation because it is
-correct away from that special case, uses the intended symmetric sweep, and returns an exactly feasible
-iterate.
-
-The notebooks ([`Image_Inpainting.ipynb`](Image_Inpainting.ipynb),
-[`Adebanji_Image_Inpainting.ipynb`](Adebanji_Image_Inpainting.ipynb)) are unchanged except for a status
-banner cell at the top. The technical documentation in `docs/` describes the historical implementation
-and records these defects (Sections 7.6.3, 8.7 and 9.8); its opening section summarises how the
-verified package differs.
+The original notebooks are available in [revision 1e69849](https://github.com/AdebanjiAdelowo/Image_inpainting/tree/1e69849).
+Their numerical cells serve as the reference for the bit-for-bit `legacy=True` regression test.
+The technical documentation records the original implementation and the three corrections
+(Sections 7.6.3, 8.7 and 9.8).
 
 ### The canonical case, historical versus verified (200 iterations)
 
@@ -287,8 +264,8 @@ Image_inpainting/
 │   └── __main__.py                  #   python -m tvinpaint
 ├── tests/                           # 88 tests: operators, prox, solver, CVXPY reference, baselines, metrics, CLI
 ├── benchmark/                       # protocol, scripts, results/*.csv|json, figures/, README.md
-├── Image_Inpainting.ipynb           # historical notebook (banner added, code unchanged)
-├── Adebanji_Image_Inpainting.ipynb  # historical development notebook (banner added, code unchanged)
+├── Image_Inpainting.ipynb           # verified reconstruction example
+├── Adebanji_Image_Inpainting.ipynb  # verified and historical comparison
 ├── docs/                            # technical documentation (method, historical implementation, audit)
 ├── u0.png                           # damaged input image
 └── lossregion.png                   # binary loss mask: black (0) = known, white (255) = unknown
