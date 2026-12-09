@@ -64,6 +64,22 @@ u = res.u                                 # the solution; u == f on the known pi
 known pixels bit for bit, and converges to the same limit as the raw iterate (Bredies and Sun,
 Remark 2.4). The raw iterate is available as `res.u_dr`.
 
+### Reconstruct your own image
+
+Use a greyscale image and a binary PNG mask of the same width and height. In the mask,
+black (0) marks known pixels and white (255) marks pixels to fill. Open the mask before
+running to check that its white regions cover the damage.
+
+```bash
+uv run --locked python -m tvinpaint --image damaged.png --mask mask.png \
+  --iters 1500 --out repaired.png
+```
+
+With the default verified solver, the terminal reports `max |u - f| on known pixels 0`.
+Inspect the filled regions in the saved PNG, especially large holes and textured areas.
+If the result still changes visibly at a higher iteration count, increase the budget.
+When a clean original is available, measure PSNR on the masked pixels to assess accuracy.
+
 ## Notebooks and historical comparison
 
 ### View on GitHub
@@ -109,6 +125,39 @@ pixels differ by more than one grey level, at most by 15.5. About 90 % of that i
 constraint fix alone changes the hole by 0.19 % (at most 1.2 grey levels). The verified solver is
 slightly closer to the limit at the same iteration count and 30 to 50 % slower per iteration (three
 half-sweeps instead of two; the range reflects machine load).
+
+### Verifying the bundled mask at 1,500 iterations
+
+```bash
+uv run --locked python -m tvinpaint --iters 1500 --out reconstruction_1500.png
+```
+
+The bundled mask has **32,202 masked pixels in 433 four-connected holes**. In the saved
+reconstruction of `u0.png`, all masked pixels changed and all **166,178 known pixels**
+were preserved exactly.
+
+The same mask was applied to the five benchmark images with clean originals. The verified
+solver processed all holes and preserved every known pixel exactly in each run.
+
+| Image | PSNR on masked pixels (dB) |
+|---|---:|
+| Shepp–Logan phantom | 25.59 |
+| Camera | 20.49 |
+| Astronaut | 19.35 |
+| Grass | 17.71 |
+| Smooth | 47.38 |
+
+In the saved phantom reconstruction, seven three-pixel holes stayed white, matching the
+clean original exactly. A pixel can be reconstructed correctly and retain its input value.
+To reproduce these five cases, run:
+
+```bash
+uv run --locked python benchmark/run_benchmark.py --limit 5 --workers 1 \
+  --out /tmp/tvinpaint-canonical-check
+```
+
+In the resulting `benchmark_results.csv`, the `tv_converged` rows record the verified run
+at 1,500 iterations.
 
 ## Algorithm
 
@@ -276,6 +325,3 @@ Image_inpainting/
 ├── u0.png                           # damaged input image
 └── lossregion.png                   # binary loss mask: black (0) = known, white (255) = unknown
 ```
-
-To use your own image, pass `--image` and `--mask` to `python -m tvinpaint`
-(mask: black = known, white = unknown), or call `pdr_inpaint` directly.
