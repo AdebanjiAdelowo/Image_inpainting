@@ -52,6 +52,22 @@ def neighbour_counts(shape):
     return n_nbr
 
 
+def neumann_laplacian(shape):
+    """Sparse L = -div(grad) = k_ij u_ij - sum of 4-neighbours, the same operator as in the solver."""
+    from scipy import sparse
+
+    M, N = shape
+    idx = np.arange(M * N).reshape(shape)
+    rows, cols = [], []
+    for a, b in ((idx[:-1, :], idx[1:, :]), (idx[:, :-1], idx[:, 1:])):
+        rows += [a.ravel(), b.ravel()]
+        cols += [b.ravel(), a.ravel()]
+    rows, cols = np.concatenate(rows), np.concatenate(cols)
+    A = sparse.csr_matrix((np.ones(rows.size), (rows, cols)), shape=(M * N, M * N))
+    D = sparse.diags(neighbour_counts(shape).ravel())
+    return (D - A).tocsr()
+
+
 def red_black_masks(shape):
     """Checkerboard masks: red is (i+j) even, black is (i+j) odd."""
     mask_red = np.zeros(shape, dtype=bool)
@@ -61,6 +77,7 @@ def red_black_masks(shape):
 
 
 def tv_energy(u):
-    """Isotropic discrete total variation  sum_ij sqrt(gy^2 + gx^2)  of `u`."""
+    """Sum the spatial gradient norm at each pixel, jointly over RGB if present."""
     g = gradient(u)
-    return float(np.sqrt(g[0] ** 2 + g[1] ** 2).sum())
+    axes = (0, 3) if u.ndim == 3 else 0
+    return float(np.sqrt(np.sum(g ** 2, axis=axes)).sum())

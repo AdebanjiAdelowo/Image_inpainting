@@ -1,7 +1,8 @@
 # TV Inpainting via Preconditioned Douglas-Rachford Iteration
 
 Total variation (TV) inpainting of missing image regions, solved with the Preconditioned
-Douglas-Rachford splitting of Bredies and Sun. Pure NumPy: no deep learning, no external ML libraries.
+Douglas-Rachford splitting of Bredies and Sun. The default solver uses NumPy. The optional
+multigrid solver uses SciPy.
 
 The `tvinpaint` package contains the verified implementation and both notebooks call it.
 The repository also includes tests and a quantitative benchmark against known ground truth.
@@ -23,9 +24,9 @@ The problem is formulated as a constrained convex optimization problem: known pi
 | **Problem** | Hard-constrained, noise-free, greyscale total-variation inpainting |
 | **Method** | Preconditioned Douglas-Rachford splitting (Bredies and Sun, Table 2.1) with a symmetric red-black Gauss-Seidel preconditioner and an exactly feasible returned iterate |
 | **Convergence** | The preconditioner is feasible in the sense of Bredies and Sun (Def. 2.9, Prop. 2.12 and 2.14), so their Theorem 2.3 applies; the original forward sweep is available for historical comparisons |
-| **Verification** | 88 offline tests, run in CI: operators against explicit matrices, proximal operators and the optimum against an interior-point solver (CVXPY), line-by-line equivalence with the published iteration, exact known-pixel feasibility, shrinking gap and fixed-point residuals |
+| **Verification** | 95 offline tests, run in CI: operators against explicit matrices, proximal operators and the optimum against an interior-point solver (CVXPY), line-by-line equivalence with the published iteration, exact known-pixel feasibility, shrinking gap and fixed-point residuals |
 | **Benchmark** | 95 cases with known ground truth, reproduced from the committed code to within 1e-8 dB; verified TV at 1,500 iterations matches harmonic inpainting on average and is better on piecewise-constant images with thin damage |
-| **Qualifications** | Exact known pixels (no noise model), greyscale only, a fixed iteration budget (200 iterations are not converged for large holes), five test images |
+| **Qualifications** | Default benchmark uses exact greyscale data and a fixed iteration budget. Optional colour, noise-aware and solver modes are documented below. |
 | **Details** | [`docs/SCIENTIFIC_AUDIT.md`](docs/SCIENTIFIC_AUDIT.md) |
 
 ## Problem
@@ -38,11 +39,9 @@ with the forward-difference gradient (the vertical difference is zero in the las
 horizontal difference is zero in the last column, i.e. homogeneous Neumann boundary conditions) and the isotropic discrete TV
 $\|p\|_{2,1}=\sum_{ij}\sqrt{(p^y_{ij})^2+(p^x_{ij})^2}$.
 
-This is **hard-constrained, noise-free inpainting**. The known pixels are treated as exact, so the model
-has **no regularisation weight $\lambda$** (the minimiser does not depend on the TV weight) and **no
-noise model**. A penalised, noise-aware TV restoration model, `alpha TV(u) + 1/2 ||u - f||^2` on the
-known set, would be a separate extension and is not implemented here. The benchmark below therefore
-varies the geometry of the damage and the solver budget, not a regularisation parameter.
+The default model treats known pixels as exact. Scaling TV by a positive constant leaves
+this constrained minimization problem unchanged. The optional noise-aware model adds
+quadratic fidelity on the known pixels, which lets the solver adjust noisy observations.
 
 ## Quick start (verified implementation)
 
@@ -50,7 +49,7 @@ varies the geometry of the damage and the solver budget, not a regularisation pa
 uv sync                                   # project environment from uv.lock (CPU only, ~310 MB on macOS)
 uv run python -m tvinpaint                # inpaints u0.png with lossregion.png -> reconstruction.png
 uv run python -m tvinpaint --iters 1500   # more iterations for large holes (see Convergence)
-uv run pytest -q                          # 88 tests, offline, about 10 s
+uv run pytest -q                          # 95 tests, offline, about 10 s
 ```
 
 ```python
@@ -292,24 +291,41 @@ the historical solver, mean of all 95 cases), but that is a low bar.
   *Accuracy versus distance* (64 px blocks, mean over the five images): all methods degrade with distance
   from known data; verified TV at 1,500 iterations is much worse than harmonic right next to the data (RMSE 27.8 versus 15.2
   grey levels in the first pixel) and comparable beyond about 8 px.
-* **Noise on the known pixels** (a scope check, not a noise-aware model): the hard constraint copies the
+* **Noise on the known pixels** (hard-constrained benchmark): the hard constraint copies the
   noise, so whole-image PSNR is capped by the noise level; hole PSNR drops by about 1 dB at noise sd 30 for
   TV and harmonic on the real-content images, against 3.6 dB for biharmonic on `camera`.
 * **Do the corrections change the conclusions?** No. The verified default differs from the historical
   solver by +0.15 dB in mean hole PSNR (range -2.0 to +1.5 dB over 95 cases, and -0.06 to +1.07 dB on the
   real-content images); the constraint fix alone changes it by at most 0.22 dB.
 
-### Limitations
+### Optional solver modes
 
-* Five images, one resolution, area-matched masks with three seeds: this supports the regime statements
-  above, not a general ranking. Whole-image SSIM is dominated by the known pixels; use the hole numbers.
-* The edge, texture and staircasing indices are magnitude-based; the texture ratio is meaningless on the
-  `smooth` image and is excluded from the figures.
-* Runtimes in the benchmark CSV come from a busy machine; the clean serial timing is in
-  `benchmark/results/canonical_reproduction.json`.
-* No noise-aware model, no colour (vectorial TV), no multigrid or adaptive step size.
-* The technical documentation in `docs/` describes the historical implementation in detail; the
-  differences of the verified package are summarised in its opening section.
+The default is hard-constrained greyscale TV. Add `--colour` for joint RGB reconstruction,
+`--noise-weight W` for quadratic fidelity on noisy known pixels, `--multigrid` for
+symmetric V-cycles, and `--adaptive` for startup step adjustment.
+
+```bash
+uv run --locked python -m tvinpaint --image damaged-rgb.png --mask mask.png \
+  --colour --noise-weight 1 --multigrid --adaptive --iters 1500 --out repaired-rgb.png
+```
+
+With a noise weight, the solver can change known pixels. Tune the weight to the noise
+and intensity scale. A larger weight follows the known data more closely. The
+[current technical guide](docs/Image_Inpainting_Technical_Documentation.md#current-implementation)
+gives the objective, update equations and implementation details for all modes.
+
+### Evaluation scope
+
+The original benchmark uses five images at one resolution. The
+[extended benchmark](benchmark/README.md#extended-benchmark) adds three deterministic images,
+two resolutions, two mask areas and five seeds. These experiments support comparisons
+within the tested regimes.
+
+The extended benchmark uses masked-only SSIM and interior edge, texture and plateau
+diagnostics. See the [benchmark guide](benchmark/README.md#extended-benchmark) for scoring
+rules and the separate serial timing command. The original CSV runtimes reflect concurrent
+benchmark runs. Historical serial timings and their recorded machine load are available in
+[canonical_reproduction.json](benchmark/results/canonical_reproduction.json).
 
 ## Structure
 
@@ -317,7 +333,7 @@ the historical solver, mean of all 95 cases), but that is a low bar.
 Image_inpainting/
 ├── tvinpaint/                       # verified implementation (solver, operators, baselines, metrics, data)
 │   └── __main__.py                  #   python -m tvinpaint
-├── tests/                           # 88 tests: operators, prox, solver, CVXPY reference, baselines, metrics, CLI
+├── tests/                           # 95 tests: operators, prox, solver, CVXPY reference, baselines, metrics, CLI
 ├── benchmark/                       # protocol, scripts, results/*.csv|json, figures/, README.md
 ├── Image_Inpainting.ipynb           # verified reconstruction example
 ├── Adebanji_Image_Inpainting.ipynb  # verified and historical comparison

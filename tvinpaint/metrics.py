@@ -78,3 +78,56 @@ def error_by_distance(rec, truth, hole):
         if sel.any():
             out.append((lo, hi, int(sel.sum()), float(np.sqrt(mse(rec, truth, sel)))))
     return out
+
+
+def masked_ssim(a, b, hole, data_range=DATA_RANGE):
+    """Mean local SSIM using only masked samples in each 7-by-7 window.
+
+    Window centres are masked. Windows containing fewer than two masked samples are
+    omitted, with NaN returned when none remain. This is separate from historical
+    hole-centred SSIM, whose windows include known pixels.
+    """
+    count_fraction = ndimage.uniform_filter(hole.astype(float), size=7, mode="constant")
+    safe_count = np.where(count_fraction > 0, count_fraction, 1)
+    valid = hole & (count_fraction >= 1.5 / 49)
+    if not valid.any():
+        return float("nan")
+
+    def mean(x):
+        return ndimage.uniform_filter(np.where(hole, x, 0), size=7, mode="constant") / safe_count
+
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    ma, mb = mean(a), mean(b)
+    va, vb = np.maximum(0, mean(a * a) - ma * ma), np.maximum(0, mean(b * b) - mb * mb)
+    cov = mean(a * b) - ma * mb
+    c1, c2 = (0.01 * data_range) ** 2, (0.03 * data_range) ** 2
+    sim = ((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma * ma + mb * mb + c1) * (va + vb + c2))
+    return float(sim[valid].mean())
+
+
+def spatial_diagnostics(rec, truth, hole):
+    """Edge localization, interior Laplacian RMSE and false plateau fraction.
+
+    Spatial derivatives use only stencils entirely inside the mask. A missing
+    edge set or slope set makes the corresponding score undefined.
+    """
+    rec, truth = np.asarray(rec, dtype=float), np.asarray(truth, dtype=float)
+    interior = ndimage.binary_erosion(hole)
+    if not interior.any():
+        return dict(edge_f1=float("nan"), laplacian_rmse=float("nan"), false_plateau_frac=float("nan"))
+
+    gr, gt = grad_mag(rec), grad_mag(truth)
+    # A shared absolute threshold separates strong edges from smooth slopes.
+    truth_edges = (gt >= 8) & interior
+    rec_edges = (gr >= 8) & interior
+    f1 = float("nan")
+    if truth_edges.any():
+        precision = ((ndimage.distance_transform_edt(~truth_edges) <= 1) & rec_edges).sum() / max(rec_edges.sum(), 1)
+        recall = (((ndimage.distance_transform_edt(~rec_edges) <= 1) & truth_edges).sum()
+                  / truth_edges.sum()) if rec_edges.any() else 0
+        f1 = float(2 * precision * recall / (precision + recall)) if precision + recall else 0.0
+    lap_error = ndimage.laplace(rec - truth, mode="nearest")
+    slopes = (gt >= 0.5) & (gt < 8) & interior
+    plateau = float((gr[slopes] < 0.1 * gt[slopes]).mean()) if slopes.any() else float("nan")
+    return dict(edge_f1=f1, laplacian_rmse=float(np.sqrt(mse(lap_error, 0, interior))),
+                false_plateau_frac=plateau)

@@ -12,32 +12,70 @@ linkcolor: blue
 urlcolor: blue
 ---
 
-# Implementation versions covered by this document {.unnumbered}
+# Current implementation
 
-This document derives the method and describes the **historical notebook implementation**
-(`Image_Inpainting.ipynb`, `Adebanji_Image_Inpainting.ipynb`). The repository also contains the
-`tvinpaint` package, which is the implementation to use. It differs from the notebooks in three
-ways, each analysed in the sections cited:
+The current notebooks and command line run the [verified solver](../tvinpaint/solver.py).
+Use `pdr_inpaint(f, known).u` for the reconstruction and `result.u_dr` to inspect the raw
+Douglas–Rachford iterate. Later chapters retain the derivation and original notebook
+implementation for historical reference. The PDF in this directory is the earlier edition.
 
-* **Symmetric inner sweep.** `tvinpaint` performs red, black, red half-sweeps. This is the
-  symmetric Gauss-Seidel preconditioner $M_{\mathrm{SGS}}$ of Bredies and Sun [12, Prop. 2.12,
-  Example 2.13], and by [12, Prop. 2.14] any number of such sweeps is a feasible preconditioner
-  (self-adjoint, positive definite, $M - T \succeq 0$, [12, Def. 2.9]). Convergence then follows
-  from [12, Thm. 2.3]. The notebooks perform a forward sweep, which is not self-adjoint
-  (Section 7.6.3), so the theorem does not cover them.
-* **Neighbour weight $\mu$.** The Gauss-Seidel update uses the weight $\mu = (\sigma\tau)^2$ derived
-  from $(\lambda I - \mu\Delta)u = b$. The notebooks use $\lambda$, which agrees only when
-  $\sigma\tau = 1$, the setting of every notebook result (Section 8.7).
-* **Feasible returned iterate.** `tvinpaint` returns $u_{\mathrm{test}} = P_C(2u - \bar u)$, which
-  equals $f$ on the known pixels exactly and converges to the same limit as $u$
-  [12, Remark 2.4]. The notebooks return the raw iterate $u$ (Section 9.8).
+## Iteration and returned image
 
-These statements were checked against the primary reference [12] (SFB Report 2014-002) and
-verified numerically. The `tvinpaint` iteration matches a line-by-line transcription of
-[12, Table 2.1] with step $\sigma_{\mathrm{PDR}} = \sigma\tau$ and dual radius $\alpha/\tau$. Its optimum
-matches an independent interior-point solver. Details, tests and reproduced benchmark numbers are in
-`docs/SCIENTIFIC_AUDIT.md`. Section and equation numbers below refer to the historical
-implementation unless stated otherwise.
+Let $K$ take forward differences along the two spatial axes, let $K^*=-\operatorname{div}$,
+and write $h=\sigma\tau$, $R=\alpha/\tau$. The dual constraint uses radius $R$ at every
+pixel. Each iteration starts from $(u,\bar u,\bar p)$:
+
+1. Set $b=\bar u-hK^*\bar p$ and approximately solve $(I+h^2K^*K)u^+=b$, starting from $u$.
+   The default uses three symmetric red–black–red Gauss–Seidel sweeps. The off-diagonal
+   neighbour weight is $h^2$.
+2. Set $p^+=\bar p+hKu^+$.
+3. Compute $u_{\mathrm{test}}=\operatorname{prox}_{hF}(2u^+-\bar u)$ and
+   $p_{\mathrm{test}}=\Pi_{\{|p_{ij}|\le R\}}(2p^+-\bar p)$.
+4. Update $\bar u\gets\bar u+u_{\mathrm{test}}-u^+$ and
+   $\bar p\gets\bar p+p_{\mathrm{test}}-p^+$.
+
+By default $F$ is the indicator of the set $\{u:u_{ij}=f_{ij}\text{ on known pixels}\}$,
+so $u_{\mathrm{test}}$ preserves each known pixel exactly. The solver returns that
+projected iterate. The classical preconditioner construction and convergence conditions
+are in Bredies and Sun [12, Proposition 2.12, Proposition 2.14 and Theorem 2.3].
+See the [scientific audit](SCIENTIFIC_AUDIT.md) for the numerical checks on the default solver.
+
+## Optional extensions
+
+* **Noise-aware fidelity.** For `noise_weight=w > 0`, use
+  $F(u)=\tfrac w2\sum_{\mathrm{known}}|u_{ij}-f_{ij}|^2$. The known-pixel proximal update
+  is $(v+h w f)/(1+h w)$, applied channel by channel, and the unknown pixels keep $v$.
+  The objective is $R\operatorname{TV}(u)+F(u)$. A larger $w$ follows the input more
+  closely at a fixed $R$. The quadratic penalty allows known pixels to change.
+* **Vectorial RGB TV.** The dual projection uses the joint Euclidean norm over both
+  spatial derivatives and all three colour channels per pixel. The primal linear
+  solve acts independently on each channel. The shared dual constraint couples
+  the channels in the objective.
+* **Multigrid.** Optional [symmetric Galerkin V-cycles](../tvinpaint/multigrid.py)
+  replace Gauss–Seidel sweeps. Piecewise-constant prolongation aggregates 2 × 2
+  pixels, restriction is its transpose, and the coarse matrix is $P^*TP$.
+  Each noncoarse level uses one damped Jacobi step before and after the
+  coarse correction. The coarsest system is solved by Cholesky factorization.
+  If $J$ is the damped inverse diagonal and $B_c$ is the coarse-cycle inverse,
+  the fine-grid error operator is
+  $(I-JT)(I-PB_cP^*T)(I-JT)$. The Galerkin identity $T_c=P^*TP$ and
+  $0\prec B_c\preceq T_c^{-1}$ make the middle factor a positive contraction
+  in the $T$ inner product. The matched Jacobi factors preserve self-adjointness
+  and positivity. The smoother is strictly contractive for these positive
+  diagonally dominant systems. Starting at the exact coarsest solve, this gives
+  a feasible symmetric preconditioner on each finer grid.
+  The setup cost and effectiveness depend on image size and the coupling step.
+* **Adaptive coupling step.** Every ten iterations through iteration 50, compare
+  the normalized RMS magnitudes of the reflected primal and dual updates. Change
+  $h$ by at most a factor of $1.25$ in either direction and keep it within a factor
+  of four of its starting value. The dual radius $R$ stays fixed, so the objective
+  stays fixed. After the finite adaptation period the solver continues with a
+  fixed step and standard PDR updates. This is a startup heuristic.
+
+The original notebooks at revision `1e69849` remain available through
+`pdr_inpaint(..., legacy=True).u_dr`. Their implementation used a forward sweep,
+weighted the neighbour sum by $\lambda$, and displayed the raw iterate.
+Sections 7.6.3, 8.7 and 9.8 describe those differences.
 
 # Introduction and Motivation
 

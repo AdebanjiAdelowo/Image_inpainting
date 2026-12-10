@@ -131,3 +131,69 @@ versions, configuration, repository HEAD and machine load.
   (776 numbers: all methods, metrics and convergence traces) and by re-running the sensitivity, noise
   and warm-start scripts in full; every value is bit-identical to the stored files.
 * The penalised (noise-aware) variant of the model is not implemented; a real lambda study needs it.
+
+## Extended benchmark
+
+The expanded protocol complements the original 95-case benchmark. It uses the original
+five images plus three generated images (diagonal steps, repeating texture, and a curved
+edge). It tests 64 × 64 and 128 × 128 grids, 10% and 25% damaged area, dropout and
+clustered masks, and five seeds. Each of the 320 cases compares harmonic, biharmonic,
+and verified TV at a fixed iteration budget. All inputs are generated offline from
+the existing sample images or analytic functions.
+
+```bash
+uv run --locked python benchmark/run_extended.py quality --out /tmp/tvinpaint-quality.csv
+uv run --locked python benchmark/run_extended.py timing --out /tmp/tvinpaint-timing.json
+```
+
+The quality runner verifies exact preservation of known pixels. It reports masked PSNR
+and masked-only SSIM. Masked-only SSIM uses only missing pixels in each 7 × 7 window and
+omits windows with fewer than two samples. The spatial diagnostics restrict their
+derivative stencils to the mask interior:
+
+- Edge F1 compares gradient edges above 8 grey levels per pixel with a one-pixel
+  matching tolerance. It is undefined when the original has no edge in the interior.
+- Laplacian RMSE compares curvature directly in grey levels, including on smooth images.
+- False plateau fraction measures where the recovered gradient is under 10% of the
+  true gradient on slopes of 0.5 to 8 grey levels per pixel.
+
+Undefined scores are recorded as `nan`. Dropout masks can have no interior stencil.
+These results compare the three methods under the stated budgets. The optional noise-aware,
+colour and adaptive modes have separate numerical regression tests.
+
+### Expanded quality results
+
+The locked 200-iteration run produced 960 rows. These means weight the 160 cases in each
+mask family equally.
+
+| Mask family | Method | Masked PSNR (dB) | Masked-only SSIM |
+|---|---|---:|---:|
+| Dropout | Harmonic | 31.43 | 0.881 |
+| Dropout | Biharmonic | 35.18 | 0.920 |
+| Dropout | Verified TV, 200 iterations | 31.07 | 0.873 |
+| Clusters | Harmonic | 29.04 | 0.506 |
+| Clusters | Biharmonic | 28.41 | 0.538 |
+| Clusters | Verified TV, 200 iterations | 20.73 | 0.492 |
+
+In the clustered cases, false plateaus covered about 61% of true sloped pixels for
+TV at 200 iterations, versus 8% for harmonic and 4% for biharmonic, averaging over
+the 120 cases with eligible slopes. The original benchmark compares longer TV runs
+and shows that the 200-iteration budget matters for wide holes.
+
+### Serial timing
+
+The timing command runs a single process, sets native thread counts to one, warms up
+each method, and rotates the run order across five timed repeats. It records individual
+samples, medians, interquartile ranges, software versions and available system load.
+Run it without other heavy jobs for timing comparisons. Compare reconstruction quality
+before interpreting same-iteration times as time to solution.
+
+A serial run on macOS ARM64 with 11 logical CPUs, Python 3.12.2 and NumPy 2.5.5
+measured the bundled 436 × 455 example. The one-minute load average was 3.90
+before timing and 2.86 afterwards.
+
+| Method | Median (s) | IQR (s) |
+|---|---:|---:|
+| Harmonic | 0.042 | 0.008 |
+| TV, 200 iterations with symmetric Gauss–Seidel | 3.359 | 0.191 |
+| TV, 200 iterations with multigrid | 2.517 | 0.092 |

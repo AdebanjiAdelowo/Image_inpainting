@@ -2,7 +2,7 @@
 
 Problem:   min_u  ||grad u||_{2,1}   subject to   u = f on the known set.
 
-`pdr_inpaint` is the verified implementation. Its defaults differ from the historical notebooks in
+`pdr_inpaint` is the verified implementation. Its defaults differ from the original notebooks in
 three documented ways (docs/Image_Inpainting_Technical_Documentation.md, Sections 7.6.3, 8.7, 9.8):
 
   sweep       "symmetric" (red-black-red half-sweeps, a self-adjoint and hence feasible
@@ -29,7 +29,8 @@ from .operators import (divergence, gradient, neighbor_sum, neighbour_counts,
 
 def prox_dual_ball(p, radius):
     """Project the dual field p onto {|p|_2 <= radius} pointwise (prox of F*)."""
-    norm = np.maximum(np.sqrt(np.sum(p ** 2, axis=0)) / radius, 1)
+    axes = (0, 3) if p.ndim == 4 else 0
+    norm = np.maximum(np.sqrt(np.sum(p ** 2, axis=axes, keepdims=p.ndim == 4)) / radius, 1)
     return p / norm
 
 
@@ -44,7 +45,7 @@ def red_black_gauss_seidel(u, lamda, mu, b, n_sweeps, n_nbr, mask_red, mask_blac
                            sweep="symmetric", mu_weighted=True):
     """Red-black Gauss-Seidel for (lamda*I - mu*Laplacian) u = b.
 
-    sweep="forward":   one sweep is red then black (what the notebooks do; not self-adjoint).
+    sweep="forward":   one sweep is red then black (the original notebook sweep; not self-adjoint).
     sweep="symmetric": one sweep is red, black, red (self-adjoint, a feasible preconditioner).
     mu_weighted=False: neighbour weight `lamda` in the update (notebook expression, exact only
                        when lamda == mu).
@@ -52,6 +53,8 @@ def red_black_gauss_seidel(u, lamda, mu, b, n_sweeps, n_nbr, mask_red, mask_blac
     weight = mu if mu_weighted else lamda
     u = u.copy()
     denom = lamda + n_nbr * mu
+    if u.ndim == 3:
+        denom = denom[..., None]
     for _ in range(n_sweeps):
         ns = neighbor_sum(u)
         u_new = (b + weight * ns) / denom
@@ -71,7 +74,7 @@ def red_black_gauss_seidel(u, lamda, mu, b, n_sweeps, n_nbr, mask_red, mask_blac
 @dataclass
 class PDRResult:
     u: np.ndarray       # the solution: feasible iterate, u == f on the known pixels exactly
-    u_dr: np.ndarray    # raw Douglas-Rachford primal iterate (what the notebooks returned)
+    u_dr: np.ndarray    # raw Douglas-Rachford primal iterate (the original notebook output)
     p: np.ndarray
     u_bar: np.ndarray
     p_bar: np.ndarray
@@ -80,7 +83,8 @@ class PDRResult:
 
 
 def pdr_inpaint(f, known, *, iters=200, n_sweeps=3, sigma=14, tau=None, alpha=1.0, init=None,
-                legacy=False, sweep=None, mu_weighted=None, callback=None):
+                legacy=False, sweep=None, mu_weighted=None, callback=None,
+                noise_weight=None, multigrid=False, adaptive=False):
     """Run `iters` preconditioned Douglas-Rachford iterations and return a `PDRResult`.
 
     f      : image; only the values on `known` are data. The hole values enter only through the
@@ -92,8 +96,18 @@ def pdr_inpaint(f, known, *, iters=200, n_sweeps=3, sigma=14, tau=None, alpha=1.
              historical result from `result.u_dr`. Cannot be combined with `sweep`/`mu_weighted`.
     sweep, mu_weighted : ablation switches (defaults "symmetric" and True); set only to isolate
              the effect of one correction.
+    f may also have shape (rows, cols, 3) for joint vectorial TV.
+    noise_weight : positive quadratic fidelity weight. None imposes exact known pixels.
+    multigrid : use symmetric V-cycles in place of Gauss-Seidel sweeps.
+    adaptive : tune the coupling step during the first 50 iterations, then keep it fixed.
     callback(k, u_dr, u, p) is called after each iteration (k = 1..iters) if given.
     """
+    if legacy and (noise_weight is not None or multigrid or adaptive or np.ndim(f) == 3):
+        raise ValueError("optional solver modes require legacy=False")
+    if adaptive and (sweep == "forward" or mu_weighted is False):
+        raise ValueError("adaptive coupling requires the corrected symmetric solver")
+    if multigrid and (sweep is not None or mu_weighted is not None):
+        raise ValueError("multigrid replaces the Gauss-Seidel settings")
     if legacy:
         if sweep is not None or mu_weighted is not None:
             raise ValueError("legacy=True fixes sweep='forward' and mu_weighted=False")
@@ -106,29 +120,74 @@ def pdr_inpaint(f, known, *, iters=200, n_sweeps=3, sigma=14, tau=None, alpha=1.
 
     f = np.asarray(f, dtype=np.float64)
     known = np.asarray(known, dtype=bool)
+    if f.ndim not in (2, 3) or (f.ndim == 3 and f.shape[2] != 3):
+        raise ValueError("f must be a greyscale image or an RGB image")
+    shape = f.shape[:2]
+    if known.shape != shape or not all(shape) or not np.isfinite(f).all():
+        raise ValueError("f must be finite and known must match its spatial dimensions")
+    if sigma <= 0 or not np.isfinite(sigma):
+        raise ValueError("sigma must be positive and finite")
     tau = 1 / sigma if tau is None else tau
-    lamda = 1
-    mu = (sigma * tau) ** 2
-    xdim, ydim = f.shape
-    n_nbr = neighbour_counts(f.shape)
-    mask_red, mask_black = red_black_masks(f.shape)
+    if tau <= 0 or alpha <= 0 or not np.isfinite(tau) or not np.isfinite(alpha):
+        raise ValueError("tau and alpha must be positive and finite")
+    if iters < 0 or n_sweeps < 1:
+        raise ValueError("iters must be nonnegative and n_sweeps must be positive")
+    if noise_weight is not None and (noise_weight <= 0 or not np.isfinite(noise_weight)):
+        raise ValueError("noise_weight must be positive and finite")
+
+    step = sigma * tau
+    initial_step = step
+    mu = step ** 2
+    if multigrid:
+        from .multigrid import Multigrid
+
+        grid = Multigrid(shape, mu)
+    else:
+        n_nbr = neighbour_counts(shape)
+        mask_red, mask_black = red_black_masks(shape)
 
     u = (f if init is None else np.asarray(init, dtype=np.float64)).copy()
+    if u.shape != f.shape or not np.isfinite(u).all():
+        raise ValueError("init must be finite and match f")
     u_bar = u.copy()
-    p = np.zeros((2, xdim, ydim), dtype=np.float64)
+    p = np.zeros((2, *f.shape), dtype=np.float64)
     p_bar = p.copy()
-    u_test = prox_data(u, f, known)
+    u_test = prox_data(u, f, known) if noise_weight is None else u.copy()
+    history = {"coupling_steps": [step]} if adaptive else {}
 
     for k in range(iters):
-        b = u_bar + sigma * tau * divergence(p_bar)
-        u = red_black_gauss_seidel(u, lamda, mu, b, n_sweeps, n_nbr, mask_red, mask_black,
-                                   sweep=sweep, mu_weighted=mu_weighted)
-        p = p_bar + sigma * tau * gradient(u)
-        u_test = prox_data(2 * u - u_bar, f, known)
-        u_bar = u_bar + u_test - u
+        b = u_bar + step * divergence(p_bar)
+        if multigrid:
+            u = grid.solve(u, b, n_sweeps)
+        else:
+            u = red_black_gauss_seidel(u, 1, mu, b, n_sweeps, n_nbr, mask_red, mask_black,
+                                       sweep=sweep, mu_weighted=mu_weighted)
+        p = p_bar + step * gradient(u)
+        reflected = 2 * u - u_bar
+        if noise_weight is None:
+            u_test = prox_data(reflected, f, known)
+        else:
+            u_test = reflected
+            blend = 1 / (1 + step * noise_weight)
+            u_test[known] = blend * u_test[known] + (1 - blend) * f[known]
         p_test = prox_dual_ball(2 * p - p_bar, alpha / tau)
+        # Keep the original operation order for bit-for-bit historical reproduction.
+        u_bar = u_bar + u_test - u
         p_bar = p_bar + p_test - p
         if callback is not None:
             callback(k + 1, u, u_test, p)
+        if adaptive and (k + 1) % 10 == 0 and k + 1 <= 50 and k + 1 < iters:
+            primal_rms = np.linalg.norm(u_test - u) / np.sqrt(u.size)
+            dual_rms = np.linalg.norm(p_test - p) / np.sqrt(p.size)
+            primal_scale = max(float(np.max(np.abs(f))), 1.0)
+            dual_scale = alpha / tau
+            ratio = (primal_rms / primal_scale + 1e-12) / (dual_rms / dual_scale + 1e-12)
+            factor = np.clip(np.sqrt(ratio), 0.8, 1.25)
+            step = float(np.clip(step * factor, initial_step / 4, initial_step * 4))
+            history["coupling_steps"].append(step)
+            mu = step ** 2
+            if multigrid:
+                grid = Multigrid(shape, mu)
 
-    return PDRResult(u=u_test, u_dr=u, p=p, u_bar=u_bar, p_bar=p_bar, iters=iters)
+    return PDRResult(u=u_test, u_dr=u, p=p, u_bar=u_bar, p_bar=p_bar, iters=iters,
+                     history=history)
